@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Visor del cielo</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+html,body{margin:0;height:100%;background:#000;color:#dde;font:14px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+canvas{display:block;touch-action:none}
+#info{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 18px;background:linear-gradient(#000e,#0000);pointer-events:none}
+#info h1{margin:0 0 2px;font-size:17px;font-weight:600;letter-spacing:.3px}
+#info div{font-size:12.5px;opacity:.85}
+#barra{position:fixed;left:0;right:0;bottom:0;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;padding:14px 8px calc(env(safe-area-inset-bottom) + 10px);background:linear-gradient(#0000,#000e)}
+#barra button{background:#1a1d2b;color:#dde;border:1px solid #333a55;border-radius:10px;padding:9px 11px;font:inherit;font-size:13.5px}
+#barra button.on{background:#3a2030;border-color:#a04060}
+#aviso{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111a;border:1px solid #445;border-radius:10px;padding:8px 12px;max-width:85vw;text-align:center;display:none;backdrop-filter:blur(4px)}
+#filtro{position:fixed;inset:0;background:#f00;mix-blend-mode:multiply;pointer-events:none;display:none}
+body.rojo #filtro{display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="info">
+  <h1>Visor del cielo</h1>
+  <div id="l1">Buscando tu ubicación…</div>
+  <div id="l2"></div>
+  <div id="l3"></div>
+  <div id="l4"></div>
+</div>
+<div id="barra">
+  <button id="bModo">📱 Apuntar</button>
+  <button id="bRojo" class="on">🔴 Rojo</button>
+  <button id="bMenos">−1 h</button>
+  <button id="bAhora">Ahora</button>
+  <button id="bMas">+1 h</button>
+</div>
+<div id="aviso"></div>
+<div id="filtro"></div>
+<script>
+"use strict";
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const rad = x => x * D2R, deg = x => x * R2D, norm = x => ((x % 360) + 360) % 360;
+const $ = s => document.querySelector(s);
+
+// [nombre, AR (horas), Dec (grados), magnitud]
+const ESTRELLAS = [
+ ["Sirio",6.752,-16.72,-1.46],["Arturo",14.261,19.18,-0.05],["Vega",18.616,38.78,0.03],["Capella",5.278,46.00,0.08],
+ ["Rigel",5.242,-8.20,0.13],["Proción",7.655,5.22,0.34],["Betelgeuse",5.919,7.41,0.5],["Altair",19.846,8.87,0.77],
+ ["Aldebarán",4.599,16.51,0.85],["Antares",16.490,-26.43,1.06],["Espiga",13.420,-11.16,0.98],["Pólux",7.755,28.03,1.14],
+ ["Fomalhaut",22.961,-29.62,1.16],["Deneb",20.690,45.28,1.25],["Régulo",10.140,11.97,1.35],["Cástor",7.577,31.89,1.58],
+ ["Bellatrix",5.419,6.35,1.64],["Elnath",5.438,28.61,1.65],["Alnilam",5.604,-1.20,1.69],["Alnitak",5.679,-1.94,1.77],
+ ["Mintaka",5.533,-0.30,2.23],["Saiph",5.796,-9.67,2.06],["Meissa",5.585,9.93,3.4],
+ ["Alioth",12.900,55.96,1.77],["Dubhe",11.062,61.75,1.79],["Merak",11.031,56.38,2.37],["Phecda",11.897,53.69,2.44],
+ ["Megrez",12.257,57.03,3.31],["Mizar",13.399,54.93,2.23],["Alkaid",13.792,49.31,1.86],
+ ["Polar",2.530,89.26,1.98],["Kochab",14.845,74.16,2.08],["Mirfak",3.405,49.86,1.79],["Algol",3.136,40.96,2.1],
+ ["Schedar",0.675,56.54,2.24],["Caph",0.153,59.15,2.28],["Navi",0.945,60.72,2.47],["Ruchbah",1.430,60.24,2.68],["Segin",1.907,63.67,3.37],
+ ["Sadr",20.370,40.26,2.23],["Gienah",20.770,33.97,2.48],["δ Cyg",19.750,45.13,2.87],["Albireo",19.512,27.96,3.08],
+ ["Sheliak",18.835,33.36,3.5],["Sulafat",18.982,32.69,3.25],["ζ Lyr",18.746,37.60,4.3],["δ Lyr",18.908,36.90,4.3],
+ ["Alpheratz",0.140,29.09,2.06],["Mirach",1.162,35.62,2.05],["Almach",2.065,42.33,2.1],
+ ["Markab",23.079,15.21,2.49],["Scheat",23.063,28.08,2.42],["Algenib",0.221,15.18,2.83],["Enif",21.736,9.88,2.38],
+ ["Hamal",2.120,23.46,2.0],["Menkalinan",5.992,44.95,1.9],["Mahasim",5.995,37.21,2.62],["Hassaleh",4.950,33.17,2.69],
+ ["ζ Tau",5.627,21.14,3.0],["Ain",4.477,19.18,3.5],["γ Tau",4.330,15.63,3.65],
+ ["Alhena",6.629,16.40,1.93],["Mebsuta",6.732,25.13,3.0],["Tejat",6.383,22.51,2.9],["Wasat",7.335,21.98,3.5],
+ ["Mirzam",6.378,-17.96,1.98],["Adhara",6.977,-28.97,1.5],["Wezen",7.140,-26.39,1.83],["Aludra",7.401,-29.30,2.45],
+ ["Denébola",11.818,14.57,2.14],["Algieba",10.333,19.84,2.0],["Zosma",11.235,20.52,2.56],["Chertan",11.237,15.43,3.3],
+ ["Ras Elased",9.764,23.77,2.98],["Adhafera",10.278,23.42,3.4],["η Leo",10.122,16.76,3.5],
+ ["Rasalhague",17.582,12.56,2.07],["Kaus Australis",18.403,-34.38,1.85],["Nunki",18.921,-26.30,2.05],["Shaula",17.560,-37.10,1.62],
+ ["Diphda",0.726,-17.99,2.04],["Alphard",9.460,-8.66,1.98],["Eltanin",17.943,51.49,2.23],["Alderamin",21.310,62.59,2.45],["Menkar",3.038,4.09,2.5]
+];
+const CONSTELACIONES = [
+ ["Orión",[["Betelgeuse","Meissa"],["Meissa","Bellatrix"],["Betelgeuse","Alnitak"],["Bellatrix","Mintaka"],["Mintaka","Alnilam"],["Alnilam","Alnitak"],["Alnitak","Saiph"],["Mintaka","Rigel"]]],
+ ["Osa Mayor",[["Dubhe","Merak"],["Merak","Phecda"],["Phecda","Megrez"],["Megrez","Dubhe"],["Megrez","Alioth"],["Alioth","Mizar"],["Mizar","Alkaid"]]],
+ ["Casiopea",[["Caph","Schedar"],["Schedar","Navi"],["Navi","Ruchbah"],["Ruchbah","Segin"]]],
+ ["Cisne",[["Deneb","Sadr"],["Sadr","Albireo"],["Sadr","δ Cyg"],["Sadr","Gienah"]]],
+ ["Lira",[["Vega","ζ Lyr"],["ζ Lyr","Sheliak"],["Sheliak","Sulafat"],["Sulafat","δ Lyr"],["δ Lyr","ζ Lyr"]]],
+ ["Tauro",[["Aldebarán","γ Tau"],["γ Tau","Ain"],["Ain","Elnath"],["Aldebarán","ζ Tau"]]],
+ ["Géminis",[["Cástor","Pólux"],["Cástor","Mebsuta"],["Mebsuta","Tejat"],["Pólux","Wasat"],["Wasat","Alhena"]]],
+ ["Auriga",[["Capella","Menkalinan"],["Menkalinan","Mahasim"],["Mahasim","Elnath"],["Elnath","Hassaleh"],["Hassaleh","Capella"]]],
+ ["Can Mayor",[["Sirio","Mirzam"],["Sirio","Wezen"],["Wezen","Adhara"],["Wezen","Aludra"]]],
+ ["Leo",[["Régulo","η Leo"],["η Leo","Algieba"],["Algieba","Adhafera"],["Adhafera","Ras Elased"],["Algieba","Zosma"],["Zosma","Denébola"],["Denébola","Chertan"],["Chertan","Régulo"]]],
+ ["Pegaso",[["Markab","Scheat"],["Scheat","Alpheratz"],["Alpheratz","Algenib"],["Algenib","Markab"],["Markab","Enif"]]],
+ ["Andrómeda",[["Alpheratz","Mirach"],["Mirach","Almach"]]],
+ ["Perseo",[["Mirfak","Algol"]]],
+ ["Osa Menor",[["Polar","Kochab"]]]
+];
+const OBJETOS = [
+ ["Galaxia de Andrómeda (M31)",0.712,41.27],["Pléyades",3.791,24.11],["Nebulosa de Orión",5.588,-5.39],
+ ["Doble cúmulo de Perseo",2.333,57.13],["Centro de la Vía Láctea",17.761,-29.01]
+];
+const IDX = {}; ESTRELLAS.forEach(s => IDX[s[0]] = s);
+
+// ---------- Astronomía ----------
+function diasJ2000(t) { return t.getTime() / 864e5 + 2440587.5 - 2451545; }
+function altaz(raD, dec, lst) {
+  const H = rad(lst - raD), d = rad(dec), p = rad(lat);
+  const alt = Math.asin(Math.sin(p) * Math.sin(d) + Math.cos(p) * Math.cos(d) * Math.cos(H));
+  const az = Math.atan2(-Math.cos(d) * Math.sin(H), Math.sin(d) * Math.cos(p) - Math.cos(d) * Math.cos(H) * Math.sin(p));
+  return [deg(alt), norm(deg(az))];
+}
+function eclEq(lam, beta) {
+  const e = rad(23.439), l = rad(lam), b = rad(beta);
+  const ra = Math.atan2(Math.sin(l) * Math.cos(e) - Math.tan(b) * Math.sin(e), Math.cos(l));
+  const dec = Math.asin(Math.sin(b) * Math.cos(e) + Math.cos(b) * Math.sin(e) * Math.sin(l));
+  return [norm(deg(ra)), deg(dec)];
+}
+function sol(d) {
+  const g = rad(357.529 + 0.98560028 * d), q = 280.459 + 0.98564736 * d;
+  const L = q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g);
+  return { lon: norm(L), eq: eclEq(L, 0) };
+}
+function luna(d) {
+  const L = 218.316 + 13.176396 * d, M = rad(134.963 + 13.064993 * d), F = rad(93.272 + 13.229350 * d);
+  const lam = L + 6.289 * Math.sin(M), b = 5.128 * Math.sin(F);
+  return { lon: norm(lam), eq: eclEq(lam, b) };
+}
+const NGP_RA = rad(192.85948), NGP_DEC = rad(27.12825), L_NCP = rad(122.93192);
+function galEq(l, b) {
+  l = rad(l); b = rad(b);
+  const sd = Math.sin(NGP_DEC) * Math.sin(b) + Math.cos(NGP_DEC) * Math.cos(b) * Math.cos(L_NCP - l);
+  const ra = NGP_RA + Math.atan2(Math.cos(b) * Math.sin(L_NCP - l), Math.cos(NGP_DEC) * Math.sin(b) - Math.sin(NGP_DEC) * Math.cos(b) * Math.cos(L_NCP - l));
+  return [norm(deg(ra)), deg(Math.asin(sd))];
+}
+// Puntos de la Vía Láctea (coordenadas galácticas → ecuatoriales)
+const VIA = [];
+for (let l = 0, i = 0; l < 360; l += 2) {
+  for (let b = -14; b <= 14; b += 3.5, i++) {
+    const dl = Math.min(l, 360 - l);
+    const w = Math.exp(-((b / 7) ** 2)) * (0.35 + 0.65 * Math.exp(-((dl / 70) ** 2)));
+    const eq = galEq(l + ((i * 37) % 7 - 3) * 0.3, b);
+    VIA.push([eq[0], eq[1], w, b === 0]);
+  }
+}
+const DIRS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
+const dir = az => DIRS[Math.round(norm(az) / 45) % 8];
+
+// ---------- Estado ----------
+let lat = 39.68, lon = -0.27, ubicReal = false;
+try { const g = JSON.parse(localStorage.getItem("visor-ubic")); if (g) { lat = g[0]; lon = g[1]; ubicReal = true; } } catch (e) {}
+let offsetH = 0, modo = "mapa", Rm = null, pendiente = false, dibujados = [];
+const cv = $("#c"), cx = cv.getContext("2d");
+let W, H;
+const sprite = document.createElement("canvas"); sprite.width = sprite.height = 64;
+{ const s = sprite.getContext("2d"), g = s.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(205,215,255,1)"); g.addColorStop(1, "rgba(205,215,255,0)"); s.fillStyle = g; s.fillRect(0, 0, 64, 64); }
+
+function tiempo() { return new Date(Date.now() + offsetH * 3600e3); }
+function anguloPantalla() { return (screen.orientation && screen.orientation.angle) || window.orientation || 0; }
+
+function proyectar(alt, az) {
+  if (modo === "mapa") {
+    if (alt < -1) return null;
+    const R = Math.min(W, H - 150) / 2 - 18, r = R * Math.tan(rad(90 - alt) / 2), a = rad(az);
+    return [W / 2 - r * Math.sin(a), H / 2 + 15 - r * Math.cos(a)];
+  }
+  if (!Rm) return null;
+  const ca = Math.cos(rad(alt)), v = [ca * Math.sin(rad(az)), ca * Math.cos(rad(az)), Math.sin(rad(alt))], m = Rm;
+  const dx = m[0] * v[0] + m[3] * v[1] + m[6] * v[2], dy = m[1] * v[0] + m[4] * v[1] + m[7] * v[2], dz = m[2] * v[0] + m[5] * v[1] + m[8] * v[2];
+  if (dz > -0.2) return null;
+  const k = escala() / -dz, px = dx * k, py = dy * k, a = rad(anguloPantalla());
+  return [W / 2 + px * Math.cos(a) - py * Math.sin(a), H / 2 - (px * Math.sin(a) + py * Math.cos(a))];
+}
+function escala() { return Math.max(W, H) * 0.85; }
+function pxPorGrado() { return modo === "mapa" ? (Math.min(W, H - 150) / 2) * rad(1) * 0.7 : escala() * rad(1); }
+
+function dibujar() {
+  pendiente = false;
+  cx.globalCompositeOperation = "source-over"; cx.globalAlpha = 1;
+  const t = tiempo(), d = diasJ2000(t), lst = norm(280.46061837 + 360.98564736629 * d + lon);
+  const S = sol(d), sAA = altaz(S.eq[0], S.eq[1], lst), L = luna(d), lAA = altaz(L.eq[0], L.eq[1], lst);
+  const k = Math.min(1, Math.max(0, (sAA[0] + 18) / 18));
+  const fondo = `rgb(${4 + 30 * k},${7 + 55 * k},${16 + 110 * k})`;
+  cx.fillStyle = "#000"; cx.fillRect(0, 0, W, H);
+  if (modo === "mapa") {
+    const R = Math.min(W, H - 150) / 2 - 18;
+    cx.beginPath(); cx.arc(W / 2, H / 2 + 15, R, 0, 7); cx.fillStyle = fondo; cx.fill();
+    cx.strokeStyle = "#2c3a5a"; cx.lineWidth = 1.5; cx.stroke();
+  } else { cx.fillStyle = fondo; cx.fillRect(0, 0, W, H); }
+  dibujados = [];
+  const ppg = pxPorGrado();
+
+  // Vía Láctea
+  cx.globalCompositeOperation = "lighter";
+  const tam = ppg * 9, oscuridad = 1 - k;
+  let mejor = null;
+  for (const p of VIA) {
+    const aa = altaz(p[0], p[1], lst);
+    if (p[3] && (!mejor || aa[0] > mejor[0])) mejor = aa;
+    const xy = proyectar(aa[0], aa[1]); if (!xy) continue;
+    const ext = Math.min(1, Math.max(0.15, (aa[0] + 2) / 25));
+    cx.globalAlpha = p[2] * 0.11 * ext * (0.25 + 0.75 * oscuridad);
+    cx.drawImage(sprite, xy[0] - tam / 2, xy[1] - tam / 2, tam, tam);
+  }
+  cx.globalAlpha = 1; cx.globalCompositeOperation = "source-over";
+
+  // Líneas de constelaciones
+  cx.strokeStyle = "rgba(110,140,220,0.45)"; cx.lineWidth = 1; cx.font = "11px system-ui,sans-serif"; cx.fillStyle = "rgba(140,165,235,0.7)";
+  for (const [nombre, lineas] of CONSTELACIONES) {
+    let sx = 0, sy = 0, n = 0;
+    for (const [a, b] of lineas) {
+      const A = IDX[a], B = IDX[b];
+      const pa = altaz(A[1] * 15, A[2], lst), pb = altaz(B[1] * 15, B[2], lst);
+      const xa = proyectar(pa[0], pa[1]), xb = proyectar(pb[0], pb[1]);
+      if (xa && xb && Math.hypot(xa[0] - xb[0], xa[1] - xb[1]) < Math.max(W, H)) {
+        cx.beginPath(); cx.moveTo(xa[0], xa[1]); cx.lineTo(xb[0], xb[1]); cx.stroke();
+        sx += xa[0] + xb[0]; sy += xa[1] + xb[1]; n += 2;
+      }
+    }
+    if (n) cx.fillText(nombre, sx / n + 6, sy / n - 6);
+  }
+
+  // Estrellas
+  for (const s of ESTRELLAS) {
+    const aa = altaz(s[1] * 15, s[2], lst), xy = proyectar(aa[0], aa[1]); if (!xy) continue;
+    const r = Math.max(0.9, 3.4 - s[3] * 0.75);
+    cx.beginPath(); cx.arc(xy[0], xy[1], r, 0, 7); cx.fillStyle = "#fff"; cx.fill();
+    if (s[3] < 1.6) { cx.fillStyle = "rgba(230,230,240,0.8)"; cx.fillText(s[0], xy[0] + r + 3, xy[1] + 4); }
+    dibujados.push([xy[0], xy[1], s[0], aa]);
+  }
+  // Objetos de cielo profundo
+  for (const o of OBJETOS) {
+    const aa = altaz(o[1] * 15, o[2], lst), xy = proyectar(aa[0], aa[1]); if (!xy) continue;
+    cx.strokeStyle = "#ffb060"; cx.lineWidth = 1.3;
+    cx.beginPath(); cx.ellipse(xy[0], xy[1], 7, 4, -0.6, 0, 7); cx.stroke();
+    cx.fillStyle = "#ffc890"; cx.fillText(o[0], xy[0] + 10, xy[1] + 4);
+    dibujados.push([xy[0], xy[1], o[0], aa]);
+  }
+  // Luna
+  const fase = (1 - Math.cos(rad(L.lon - S.lon))) / 2, creciente = norm(L.lon - S.lon) < 180;
+  { const xy = proyectar(lAA[0], lAA[1]);
+    if (xy) { cx.beginPath(); cx.arc(xy[0], xy[1], 9, 0, 7); cx.fillStyle = "#e8e4c8"; cx.fill();
+      cx.fillStyle = "#fff"; cx.fillText("Luna", xy[0] + 12, xy[1] + 4); dibujados.push([xy[0], xy[1], "Luna", lAA]); } }
+
+  // Horizonte y puntos cardinales
+  cx.font = "bold 14px system-ui,sans-serif";
+  if (modo === "apuntar") {
+    cx.strokeStyle = "rgba(90,200,120,0.7)"; cx.lineWidth = 1.5; cx.beginPath(); let prev = null;
+    for (let az = 0; az <= 360; az += 3) {
+      const xy = proyectar(0, az);
+      if (xy && prev) cx.lineTo(xy[0], xy[1]); else if (xy) cx.moveTo(xy[0], xy[1]);
+      prev = xy;
+    }
+    cx.stroke();
+  }
+  for (let i = 0; i < 8; i++) {
+    const xy = proyectar(modo === "mapa" ? -0.5 : 0, i * 45); if (!xy) continue;
+    cx.fillStyle = i === 0 ? "#ff7070" : "#8fd8a0";
+    let x = xy[0], y = xy[1];
+    if (modo === "mapa") { const dx = x - W / 2, dy = y - (H / 2 + 15), m = Math.hypot(dx, dy) || 1; x += dx / m * 12; y += dy / m * 12; }
+    cx.textAlign = "center"; cx.fillText(DIRS[i], x, y + 5); cx.textAlign = "left";
+  }
+
+  // Texto informativo
+  const hora = t.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  $("#l1").textContent = `📍 ${lat.toFixed(2)}°, ${lon.toFixed(2)}°${ubicReal ? "" : " (aprox.)"} · ${hora}${offsetH ? ` (${offsetH > 0 ? "+" : ""}${offsetH} h)` : ""}`;
+  const estado = sAA[0] > 0 ? "de día" : sAA[0] > -6 ? "crepúsculo civil" : sAA[0] > -12 ? "crepúsculo náutico" : sAA[0] > -18 ? "crepúsculo astronómico" : "noche cerrada ✓";
+  $("#l2").textContent = `Sol a ${sAA[0].toFixed(0)}° · ${estado}`;
+  $("#l3").textContent = `Luna ${Math.round(fase * 100)}% ${creciente ? "creciente" : "menguante"} · ` +
+    (lAA[0] > 0 ? `a ${lAA[0].toFixed(0)}° hacia el ${dir(lAA[1])}${fase > 0.4 ? " (molesta)" : ""}` : "bajo el horizonte ✓");
+  const centro = altaz(OBJETOS[4][1] * 15, OBJETOS[4][2], lst), m31 = altaz(OBJETOS[0][1] * 15, OBJETOS[0][2], lst);
+  let txt = mejor && mejor[0] > 0 ? `Vía Láctea: lo más alto a ${mejor[0].toFixed(0)}° hacia el ${dir(mejor[1])}` : "Vía Láctea: bajo el horizonte";
+  txt += centro[0] > 0 ? ` · núcleo a ${centro[0].toFixed(0)}° (${dir(centro[1])})` : " · núcleo oculto";
+  if (m31[0] > 0) txt += ` · Andrómeda a ${m31[0].toFixed(0)}° (${dir(m31[1])})`;
+  $("#l4").textContent = txt;
+}
+function pedirDibujo() { if (!pendiente) { pendiente = true; requestAnimationFrame(dibujar); } }
+
+function redimensionar() {
+  const dpr = devicePixelRatio || 1; W = innerWidth; H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0); pedirDibujo();
+}
+addEventListener("resize", redimensionar);
+redimensionar();
+setInterval(pedirDibujo, 20000);
+
+function aviso(t, ms = 4000) { const a = $("#aviso"); a.textContent = t; a.style.display = "block"; clearTimeout(aviso.t); aviso.t = setTimeout(() => a.style.display = "none", ms); }
+
+// Ubicación
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(p => {
+    lat = p.coords.latitude; lon = p.coords.longitude; ubicReal = true;
+    try { localStorage.setItem("visor-ubic", JSON.stringify([lat, lon])); } catch (e) {}
+    pedirDibujo();
+  }, () => { aviso("No tengo tu ubicación: uso la última conocida o una aproximada."); }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+}
+
+// Sensores (modo apuntar)
+function matriz(al, be, ga) {
+  const cX = Math.cos(rad(be)), cY = Math.cos(rad(ga)), cZ = Math.cos(rad(al)), sX = Math.sin(rad(be)), sY = Math.sin(rad(ga)), sZ = Math.sin(rad(al));
+  return [cZ * cY - sZ * sX * sY, -cX * sZ, cY * sZ * sX + cZ * sY,
+          cY * sZ + cZ * sX * sY, cZ * cX, sZ * sY - cZ * cY * sX,
+          -cX * sY, sX, cX * cY];
+}
+let escuchando = false, brujulaAbsoluta = false;
+function orientacion(e) {
+  if (e.alpha == null) return;
+  let a = e.alpha;
+  if (e.webkitCompassHeading != null) { a = 360 - e.webkitCompassHeading; brujulaAbsoluta = true; }
+  else if (e.absolute || e.type === "deviceorientationabsolute") brujulaAbsoluta = true;
+  const n = matriz(a, e.beta, e.gamma);
+  Rm = Rm ? Rm.map((v, i) => v * 0.6 + n[i] * 0.4) : n;
+  if (modo === "apuntar") pedirDibujo();
+}
+async function activarSensores() {
+  if (escuchando) return true;
+  try {
+    if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      if (await DeviceOrientationEvent.requestPermission() !== "granted") { aviso("Sin permiso para los sensores de movimiento."); return false; }
+    }
+  } catch (e) { aviso("No se pudo pedir permiso a los sensores."); return false; }
+  if ("ondeviceorientationabsolute" in window) addEventListener("deviceorientationabsolute", orientacion);
+  else addEventListener("deviceorientation", orientacion);
+  escuchando = true;
+  setTimeout(() => { if (!Rm) aviso("Este dispositivo no da datos de orientación. Usa el modo mapa."); }, 2500);
+  return true;
+}
+
+// Botones
+$("#bModo").onclick = async () => {
+  if (modo === "mapa") {
+    if (!(await activarSensores())) return;
+    modo = "apuntar"; $("#bModo").textContent = "🗺️ Mapa";
+    aviso("Apunta el móvil al cielo. Si la brújula falla, muévelo haciendo un ocho.");
+  } else { modo = "mapa"; $("#bModo").textContent = "📱 Apuntar"; aviso("Mapa: el centro es el cénit. Sostén el móvil sobre la cabeza con el N hacia el norte."); }
+  pedirDibujo();
+};
+$("#bRojo").onclick = () => { const on = document.body.classList.toggle("rojo"); $("#bRojo").classList.toggle("on", on); };
+document.body.classList.add("rojo");
+$("#bMenos").onclick = () => { offsetH--; pedirDibujo(); };
+$("#bMas").onclick = () => { offsetH++; pedirDibujo(); };
+$("#bAhora").onclick = () => { offsetH = 0; pedirDibujo(); };
+
+// Tocar un astro para ver su nombre
+cv.addEventListener("click", e => {
+  let mejor = null, dm = 32;
+  for (const d of dibujados) { const dd = Math.hypot(d[0] - e.clientX, d[1] - e.clientY); if (dd < dm) { dm = dd; mejor = d; } }
+  if (mejor) aviso(`${mejor[2]} · ${mejor[3][0].toFixed(0)}° de altura hacia el ${dir(mejor[3][1])}`);
+});
+
+if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+</script>
+</body>
+</html>
